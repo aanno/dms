@@ -51,6 +51,13 @@ dms -path ~/Music -friendlyName "dms snapcast" \
 
 ## The helper: `session-sender`
 
+The main documentation of the helper is `docs/session-sender.md` in
+gstreamer-snapcast-rs (from here: `../../docs/session-sender.md`). It covers what
+the helper is (a Rust program, a cargo example of the `snapsink` crate), its
+interface with dms (arguments in, a `Session ready` line out, exit at the end), how
+play, pause and seek reach it through the Snapcast server, and how it could be
+replaced. The rest of this section is the practical part.
+
 - **Code:** `crates/gst-plugin-snapsink/examples/session-sender.rs` in
   gstreamer-snapcast-rs (a cargo example of the `snapsink` crate). It plays a file
   with GStreamer into `snapsink`.
