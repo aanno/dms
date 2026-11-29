@@ -92,7 +92,9 @@ replaced. The rest of this section is the practical part.
     (`gst-snapcast-daemon`) on one port. **Use it.** Without it, the helper runs a
     server of its own on 1704, and the next session can't bind that port.
   - **`--idle-exit SECS`:** the session closes after not playing for that long
-    (paused, or at the end of the track).
+    (at the end of the track, or never started).
+  - **`--pause-exit SECS`:** a paused session closes after that long (default
+    1800, 30 minutes), so a listener can pause and resume.
   - **`--port`, `--control-port`:** the Snapcast stream port (1704) and JSON-RPC port
     (port + 1). They must match `-snapcastStream`.
   - dms adds `--paused`: the renderer's play starts the session.
