@@ -11,6 +11,8 @@ package dms
 //     commands itself (play, pause, seek from the renderers, via the Snapcast
 //     server). gstreamer-snapcast-rs's gst-snapcast-session is such a helper
 //     (GStreamer with snapsink). dms stays pure Go: no cgo, no GStreamer bindings.
+//   - DaemonFeeder (snapcast_daemon.go, the default): the Snapcast daemon starts and
+//     supervises such helpers; sessions outlive dms.
 //   - Later perhaps ffmpeg, feeding PCM into the Snapcast daemon's socket.
 
 import (
@@ -42,9 +44,6 @@ func snapcastStreamName(path string) string {
 	sum := sha1.Sum([]byte(path))
 	return "dms-" + hex.EncodeToString(sum[:6])
 }
-
-// DefaultSnapcastFeeder is the helper used when -snapcastFeeder isn't given.
-const DefaultSnapcastFeeder = "gst-snapcast-session"
 
 // feederProtocol is the first line of the helper's line protocol, version 1
 // (docs/session-sender.md in gstreamer-snapcast-rs). stdout carries only

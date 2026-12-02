@@ -28,15 +28,17 @@ the tests (`docs/dlna-tests.md`). The matching renderer is the
 6. Any other request gets the media as before. If the helper can't start, the
    renderer gets the media too.
 
-Code: `dlna/dms/snapcast.go` (the negotiation) and `dlna/dms/snapcast_feeder.go` (the
-`SessionFeeder` interface and `ProcessFeeder`, the helper process).
+Code: `dlna/dms/snapcast.go` (the negotiation), `dlna/dms/snapcast_daemon.go`
+(`DaemonFeeder`, the default: the Snapcast daemon runs the helpers) and
+`dlna/dms/snapcast_feeder.go` (the `SessionFeeder` interface, and `ProcessFeeder`:
+dms runs the helper itself, with `-snapcastFeeder`).
 
 ## Options
 
 | Option | Meaning |
 |---|---|
 | `-snapcastStream <uri>` | The session URI offered to renderers. `{host}` is this machine (its IPv4 address if it has one), and `{stream}` is the item's stream. Repeatable, once per Snapcast transport (`snapcast-tcp://`, later `snapcast-ws://`), most preferred first |
-| `-snapcastFeeder "<command> <options>"` | The helper and its options, **quoted as one argument**. dms appends `--paused <file> <stream>`. Default: `gst-snapcast-session`, if it is on `PATH` and `-snapcastStream` has `{stream}` |
+| `-snapcastFeeder "<command> <options>"` | Optional: dms runs this helper itself, per session, with its options **quoted as one argument**; dms appends `--paused <file> <stream>`. Default (if `-snapcastStream` has `{stream}`): dms asks the Snapcast daemon, which runs `gst-snapcast-session` |
 
 Without `{stream}`, every item points at one fixed stream that something else feeds,
 and `-snapcastFeeder` isn't used. That's useful for testing renderers.
@@ -48,8 +50,13 @@ dms -path ~/Music -friendlyName "dms snapcast" \
     -snapcastStream 'snapcast-tcp://{host}:1704/{stream}?control=1705'
 ```
 
-With `gst-snapcast-session` on `PATH` (after `make install` in gstreamer-snapcast-rs),
-that's all: its defaults are what dms needs.
+After `make install` in gstreamer-snapcast-rs, that's all. For each session, dms asks
+the per-user Snapcast daemon (`gst-snapcast-daemon`, started by dms if none runs) over
+its Unix socket; the daemon starts the helper `gst-snapcast-session` (next to the
+daemon's binary, or `GST_SNAPCAST_SESSION`), waits until it is ready, and supervises
+it. **Sessions outlive dms:** a restarted dms asks again and gets the running session
+(`reused=true`), so rooms keep playing. The stream and control ports come from the
+first `snapcast-tcp://` `-snapcastStream`.
 
 ## The helper: `gst-snapcast-session`
 
@@ -67,10 +74,10 @@ replaced. The rest of this section is the practical part.
   daemon; `make dlna-build` links it as `target/dlna/gst-snapcast-session`. By hand:
   `cargo build --release -p gst-snapcast-session` (then
   `target/release/gst-snapcast-session`).
-- **Where it must be:** on `PATH` for the default. Otherwise name it in
-  `-snapcastFeeder`: an absolute path, or one relative to the directory dms was
-  started in (not `-path`). If dms can't find it, it warns at startup, and
-  renderers get the media instead of sessions.
+- **Where it must be:** for the default, next to `gst-snapcast-daemon` (`make
+  install` puts both into `~/.local/bin`), or named in `GST_SNAPCAST_SESSION` (the
+  daemon's environment). With `-snapcastFeeder`, the path given there: absolute, or
+  relative to the directory dms was started in (not `-path`).
 - **Its options** (the defaults fit dms):
   - **`--idle-exit SECS`** (default 120, `0`: never): the session closes after not
     playing for that long (at the end of the track, or never started).
@@ -84,23 +91,38 @@ replaced. The rest of this section is the practical part.
 - **The protocol** (version 1): stdout carries only lines `<word>[ <text>]`, first
   `snapcast-session 1`, then `ready <stream>`, `ended`, `closing <reason>`,
   `error <text>`; dms ignores words it doesn't know and refuses another version.
-  stderr is free text. dms keeps the helper's stdin open and never writes to it;
-  when dms exits, stdin closes and the helper ends.
+  stderr is free text. The helper's parent (the daemon, or dms with
+  `-snapcastFeeder`) keeps its stdin open and never writes to it; when the parent
+  exits, stdin closes and the helper ends.
 - **What the helper needs at runtime:**
   - **`snapsink`** is built into it, so no installed plugin is needed.
   - **`gst-snapcast-daemon`** (from gstreamer-snapcast-rs), on `PATH` or named in
-    `GST_SNAPCAST_DAEMON`. The helper starts it if it
-    isn't running.
+    `GST_SNAPCAST_DAEMON`. dms (or, with `-snapcastFeeder`, the helper) starts it if
+    it isn't running.
   - **`XDG_RUNTIME_DIR`** must be short enough for a Unix socket path (normally
     `/run/user/<uid>`); otherwise the helper fails with a message saying so.
   - **GStreamer's** usual elements (`uridecodebin`, `audioconvert`,
     `audioresample`) and decoders.
 
-  The helper inherits dms's environment.
+  The helper inherits its parent's environment: the daemon's, or dms's with
+  `-snapcastFeeder`.
 
 ## Logs
 
-dms logs, per session:
+dms logs, per session, by default (the daemon runs the helpers):
+
+- `snapcast sessions through the daemon port=… control=…`: at startup;
+- `started the Snapcast daemon pid=…`: no daemon ran, dms started one;
+- `snapcast session ready stream=… pid=… reused=…`: the daemon answered;
+- `snapcast session requested … method=HEAD|GET`: a renderer asked;
+- `snapcast session not opened; serving the media … err=…`: the daemon's error.
+
+The helpers' lines are in the daemon's log (`$XDG_RUNTIME_DIR/gst-snapcast/daemon.log`
+when dms started it): `Session opening`, `Session ready`, `Session stream=…
+helper="…"` (stderr), `Session stream=… event="…"`, `Session reused`, `Session
+closed … status=…`.
+
+With `-snapcastFeeder`, dms logs the helper itself:
 
 - `snapcast session opening stream=dms-… path=…`: the helper started;
 - `snapcast session ready stream=…`: the stream exists, the renderer gets its URI;
@@ -119,7 +141,9 @@ dms logs, per session:
 | `flag provided but not defined: -idle-exit` | The helper's options weren't quoted together with it | `-snapcastFeeder "path/gst-snapcast-session --idle-exit 600"` |
 | `… the feeder says "Session ready: …", not "snapcast-session 1"` | An old helper (`session-sender`, before the line protocol) | Use `gst-snapcast-session` |
 | The helper logs `error … unknown option --mode` | Options for the old `session-sender` | Drop `--mode`: the helper always uses the shared server |
-| The helper logs `error: … shared Snapcast server: cannot start …` | The daemon wasn't found | Put `gst-snapcast-daemon` on `PATH` or set `GST_SNAPCAST_DAEMON` |
+| The helper logs `error: … shared Snapcast server: cannot start …`, or dms `cannot start gst-snapcast-daemon` | The daemon wasn't found | Put `gst-snapcast-daemon` on `PATH` or set `GST_SNAPCAST_DAEMON` |
+| dms: `… cannot start gst-snapcast-session …; install it next to the daemon, or set GST_SNAPCAST_SESSION` | The daemon can't find the helper | `make install` (both into `~/.local/bin`), or set `GST_SNAPCAST_SESSION` where the daemon starts |
+| dms: `… expected Acquire … (a daemon without sessions: update gst-snapcast-daemon)` | An older daemon still runs | Stop it (`pkill -x gst-snapcast-da`, once nothing plays), `make install` |
 | `… socket path … is N bytes, but Unix sockets allow at most 107` | `XDG_RUNTIME_DIR` is too long | Use the normal `/run/user/<uid>` |
 | The renderer plays the plain file instead of a session | The renderer doesn't ask (gmrender without `--snapcast-sessions`, or without `snapsrc` installed), or the session didn't open (see dms's log) | Check gmrender's startup line `Asking servers for Snapcast sessions`, and dms's `snapcast session …` lines |
 

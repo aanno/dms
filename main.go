@@ -12,6 +12,7 @@ import (
 	"io/ioutil"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -145,7 +146,7 @@ func mainErr() error {
 	transcodeLogPattern := flag.String("transcodeLogPattern", "", "pattern where to write transcode logs to. The [tsname] placeholder is replaced with the name of the item currently being played. The default is $HOME/.dms/log/[tsname]")
 	flag.BoolVar(&config.NoTranscode, "noTranscode", false, "disable transcoding")
 	flag.BoolVar(&config.NoProbe, "noProbe", false, "disable media probing with ffprobe")
-	flag.Func("snapcastFeeder", "PoC: a Snapcast session per audio item: run this command per session, with \"--paused <file> <stream>\" appended (default: "+dms.DefaultSnapcastFeeder+" on PATH, if -snapcastStream has {stream}). Quote it as one argument with its options, e.g. \"/path/to/gst-snapcast-session --idle-exit 600\". See README-snapcast.md", func(v string) error {
+	flag.Func("snapcastFeeder", "PoC: a Snapcast session per audio item: run this command per session, with \"--paused <file> <stream>\" appended. Default (if -snapcastStream has {stream}): ask the Snapcast daemon (gst-snapcast-daemon, started if needed), which runs gst-snapcast-session. Quote it as one argument with its options, e.g. \"/path/to/gst-snapcast-session --idle-exit 600\". See README-snapcast.md", func(v string) error {
 		config.SnapcastFeeder = strings.Fields(v)
 		if len(config.SnapcastFeeder) == 0 {
 			return fmt.Errorf("empty command")
@@ -450,7 +451,31 @@ func makeIpNets(s string) []*net.IPNet {
 	return nets
 }
 
-// snapcastFeeder is the session feeder for -snapcastFeeder, or nil.
+// snapcastPorts are the stream and control ports of the first snapcast-tcp
+// template (default 1704, and the port + 1).
+func snapcastPorts(streams []string) (port, control uint16) {
+	port = 1704
+	for _, s := range streams {
+		if !strings.HasPrefix(s, "snapcast-tcp://") {
+			continue
+		}
+		u, err := url.Parse(strings.NewReplacer("{host}", "localhost", "{stream}", "s").Replace(s))
+		if err != nil {
+			break
+		}
+		if p, err := strconv.ParseUint(u.Port(), 10, 16); err == nil {
+			port = uint16(p)
+		}
+		if c, err := strconv.ParseUint(u.Query().Get("control"), 10, 16); err == nil {
+			return port, uint16(c)
+		}
+		break
+	}
+	return port, port + 1
+}
+
+// snapcastFeeder is the session feeder: the daemon by default, or the
+// -snapcastFeeder command; nil without {stream} in -snapcastStream.
 func snapcastFeeder(command []string, streams []string) dms.SessionFeeder {
 	perItem := false
 	for _, s := range streams {
@@ -460,11 +485,15 @@ func snapcastFeeder(command []string, streams []string) dms.SessionFeeder {
 		if !perItem {
 			return nil
 		}
-		if _, err := exec.LookPath(dms.DefaultSnapcastFeeder); err != nil {
-			slog.Warn("-snapcastStream has {stream} but there is no -snapcastFeeder, and " + dms.DefaultSnapcastFeeder + " isn't on PATH: something else must feed the dms-... streams")
-			return nil
+		// The default: the Snapcast daemon supervises the session helpers.
+		port, control := snapcastPorts(streams)
+		if os.Getenv("GST_SNAPCAST_DAEMON") == "" {
+			if _, err := exec.LookPath("gst-snapcast-daemon"); err != nil {
+				slog.Warn("gst-snapcast-daemon isn't on PATH: sessions open only while a daemon runs", "error", err)
+			}
 		}
-		command = []string{dms.DefaultSnapcastFeeder}
+		slog.Info("snapcast sessions through the daemon", "port", port, "control", control)
+		return &dms.DaemonFeeder{Port: port, ControlPort: control}
 	}
 	if !perItem {
 		slog.Error("-snapcastFeeder needs {stream} in -snapcastStream (a stream per item)")
