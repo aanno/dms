@@ -145,7 +145,7 @@ func mainErr() error {
 	transcodeLogPattern := flag.String("transcodeLogPattern", "", "pattern where to write transcode logs to. The [tsname] placeholder is replaced with the name of the item currently being played. The default is $HOME/.dms/log/[tsname]")
 	flag.BoolVar(&config.NoTranscode, "noTranscode", false, "disable transcoding")
 	flag.BoolVar(&config.NoProbe, "noProbe", false, "disable media probing with ffprobe")
-	flag.Func("snapcastFeeder", "PoC: a Snapcast session per audio item: run this command per session, with \"--paused <file> <stream>\" appended. Quote it as one argument with its options, e.g. \"/path/to/session-sender --mode shared --idle-exit 600\". Needs {stream} in -snapcastStream. See README-snapcast.md", func(v string) error {
+	flag.Func("snapcastFeeder", "PoC: a Snapcast session per audio item: run this command per session, with \"--paused <file> <stream>\" appended (default: "+dms.DefaultSnapcastFeeder+" on PATH, if -snapcastStream has {stream}). Quote it as one argument with its options, e.g. \"/path/to/gst-snapcast-session --idle-exit 600\". See README-snapcast.md", func(v string) error {
 		config.SnapcastFeeder = strings.Fields(v)
 		if len(config.SnapcastFeeder) == 0 {
 			return fmt.Errorf("empty command")
@@ -457,10 +457,14 @@ func snapcastFeeder(command []string, streams []string) dms.SessionFeeder {
 		perItem = perItem || strings.Contains(s, "{stream}")
 	}
 	if len(command) == 0 {
-		if perItem {
-			slog.Warn("-snapcastStream has {stream} but there is no -snapcastFeeder: something else must feed the dms-... streams")
+		if !perItem {
+			return nil
 		}
-		return nil
+		if _, err := exec.LookPath(dms.DefaultSnapcastFeeder); err != nil {
+			slog.Warn("-snapcastStream has {stream} but there is no -snapcastFeeder, and " + dms.DefaultSnapcastFeeder + " isn't on PATH: something else must feed the dms-... streams")
+			return nil
+		}
+		command = []string{dms.DefaultSnapcastFeeder}
 	}
 	if !perItem {
 		slog.Error("-snapcastFeeder needs {stream} in -snapcastStream (a stream per item)")

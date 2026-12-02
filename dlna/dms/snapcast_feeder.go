@@ -9,8 +9,8 @@ package dms
 //   - ProcessFeeder (this file): one helper process per session, which plays the
 //     file into a named stream of the Snapcast server and obeys the stream's player
 //     commands itself (play, pause, seek from the renderers, via the Snapcast
-//     server). gstreamer-snapcast-rs's session-sender is such a helper (GStreamer
-//     with snapsink). dms stays pure Go: no cgo, no GStreamer bindings.
+//     server). gstreamer-snapcast-rs's gst-snapcast-session is such a helper
+//     (GStreamer with snapsink). dms stays pure Go: no cgo, no GStreamer bindings.
 //   - Later perhaps ffmpeg, feeding PCM into the Snapcast daemon's socket.
 
 import (
@@ -43,13 +43,22 @@ func snapcastStreamName(path string) string {
 	return "dms-" + hex.EncodeToString(sum[:6])
 }
 
+// DefaultSnapcastFeeder is the helper used when -snapcastFeeder isn't given.
+const DefaultSnapcastFeeder = "gst-snapcast-session"
+
+// feederProtocol is the first line of the helper's line protocol, version 1
+// (docs/session-sender.md in gstreamer-snapcast-rs). stdout carries only
+// "<word>[ <text>]" lines: this one first, then "ready <stream>" once the stream
+// exists, "ended", "closing <reason>" and "error <text>"; unknown words are
+// ignored. stderr is free text for the log. The helper ends when its stdin closes.
+const feederProtocol = "snapcast-session 1"
+
 // ProcessFeeder runs Command with the arguments "--paused <file> <stream>" appended,
-// once per session. The helper prints a line starting with "Session ready" once the
-// stream exists, and exits by itself when the session is idle (e.g.
-// session-sender's --idle-exit).
+// once per session. The helper speaks the line protocol above (feederProtocol) and
+// exits by itself when the session is idle, or when dms is gone (its stdin closes).
 type ProcessFeeder struct {
 	// The helper and its fixed arguments, e.g.
-	// ["session-sender", "--mode", "auto", "--idle-exit", "600"].
+	// ["gst-snapcast-session", "--idle-exit", "600"].
 	Command []string
 	// How long Open waits for "Session ready".
 	ReadyTimeout time.Duration
@@ -115,27 +124,72 @@ func (f *ProcessFeeder) run(stream, path string, s *feederSession) {
 		markReady(err)
 		return
 	}
-	cmd.Stderr = cmd.Stdout // one stream to log
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		markReady(err)
+		return
+	}
+	// Never written to: the helper ends when it closes, i.e. when dms is gone (the
+	// kernel closes it then). Referenced until Wait returns, or the garbage
+	// collector would close it and end the helper.
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		markReady(err)
+		return
+	}
+	defer stdin.Close()
 	if err := cmd.Start(); err != nil {
 		markReady(fmt.Errorf("session feeder %s: %w", f.Command[0], err))
 		return
 	}
 	slog.Info("snapcast session opening", "stream", stream, "path", path, "pid", cmd.Process.Pid)
-	logHelper(stdout, stream, func() { markReady(nil) })
+	var logged sync.WaitGroup
+	logged.Add(1)
+	go func() {
+		defer logged.Done()
+		logHelper(stderr, stream)
+	}()
+	readProtocol(stdout, stream, func(err error) {
+		markReady(err)
+		if err != nil {
+			cmd.Process.Kill()
+		}
+	})
+	logged.Wait() // all reads done before Wait (os/exec)
 	err = cmd.Wait()
 	markReady(fmt.Errorf("session %s: the feeder ended before it was ready (%v)", stream, err))
 	slog.Info("snapcast session closed", "stream", stream, "exit", err)
 }
 
-// logHelper logs the helper's output until it closes, and calls ready on the
-// "Session ready" line.
-func logHelper(r io.Reader, stream string, ready func()) {
+// readProtocol reads the helper's protocol lines until stdout closes. It calls ready
+// with nil on "ready", and with an error if the first line isn't feederProtocol.
+func readProtocol(r io.Reader, stream string, ready func(error)) {
+	scanner := bufio.NewScanner(r)
+	for first := true; scanner.Scan(); first = false {
+		line := scanner.Text()
+		if first {
+			if line != feederProtocol {
+				ready(fmt.Errorf("session %s: the feeder says %q, not %q", stream, line, feederProtocol))
+			}
+			continue
+		}
+		word, text, _ := strings.Cut(line, " ")
+		switch word {
+		case "ready":
+			slog.Info("snapcast session ready", "stream", stream)
+			ready(nil)
+		case "error":
+			slog.Error("snapcast session failed", "stream", stream, "error", text)
+		default:
+			slog.Info("snapcast session", "stream", stream, "event", line)
+		}
+	}
+}
+
+// logHelper logs the helper's free text (its stderr) until it closes.
+func logHelper(r io.Reader, stream string) {
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
-		line := scanner.Text()
-		slog.Info("snapcast session", "stream", stream, "feeder", line)
-		if strings.HasPrefix(line, "Session ready") {
-			ready()
-		}
+		slog.Info("snapcast session", "stream", stream, "feeder", scanner.Text())
 	}
 }
