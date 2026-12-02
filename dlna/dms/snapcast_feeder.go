@@ -60,7 +60,7 @@ type ProcessFeeder struct {
 	// The helper and its fixed arguments, e.g.
 	// ["gst-snapcast-session", "--idle-exit", "600"].
 	Command []string
-	// How long Open waits for "Session ready".
+	// How long Open waits for the "ready" line.
 	ReadyTimeout time.Duration
 
 	mu       sync.Mutex
