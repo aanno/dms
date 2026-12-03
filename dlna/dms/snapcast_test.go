@@ -57,7 +57,7 @@ func TestProcessFeederOpensOnceAndReportsFailures(t *testing.T) {
 	ok := &ProcessFeeder{Command: []string{"sh", "-c",
 		`echo "$*" >> ` + starts + `; echo "snapcast-session 1"; echo "starting" >&2; echo "ready $3"; sleep 2`, "helper"}}
 	for i := 0; i < 3; i++ {
-		if err := ok.Open(context.Background(), "dms-1", "/music/a.flac"); err != nil {
+		if err := ok.Open(context.Background(), "dms-1", "/music/a.flac", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -68,17 +68,24 @@ func TestProcessFeederOpensOnceAndReportsFailures(t *testing.T) {
 	if string(got) != "--paused /music/a.flac dms-1\n" {
 		t.Errorf("one start with the session's arguments expected, got %q", got)
 	}
+	// The item's URL goes last, as an option.
+	if err := ok.Open(context.Background(), "dms-7", "/music/g.flac", "http://h:1338/res?path=g"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(starts); !strings.HasSuffix(string(got), "--paused /music/g.flac dms-7 --item-url http://h:1338/res?path=g\n") {
+		t.Errorf("--item-url expected last, got %q", got)
+	}
 
 	failing := &ProcessFeeder{Command: []string{"sh", "-c", "echo snapcast-session 1; echo error broken; exit 3"}}
-	if err := failing.Open(context.Background(), "dms-2", "/music/b.flac"); err == nil {
+	if err := failing.Open(context.Background(), "dms-2", "/music/b.flac", ""); err == nil {
 		t.Error("a helper that exits before it is ready must fail Open")
 	}
 	missing := &ProcessFeeder{Command: []string{dir + "/no-such-helper"}}
-	if err := missing.Open(context.Background(), "dms-3", "/music/c.flac"); err == nil {
+	if err := missing.Open(context.Background(), "dms-3", "/music/c.flac", ""); err == nil {
 		t.Error("a missing helper must fail Open")
 	}
 	slow := &ProcessFeeder{Command: []string{"sh", "-c", "sleep 5"}, ReadyTimeout: 200 * time.Millisecond}
-	if err := slow.Open(context.Background(), "dms-4", "/music/d.flac"); err == nil {
+	if err := slow.Open(context.Background(), "dms-4", "/music/d.flac", ""); err == nil {
 		t.Error("a helper that never gets ready must fail Open after the timeout")
 	}
 	// The old helper's "Session ready", or another protocol version: refused, and
@@ -86,7 +93,7 @@ func TestProcessFeederOpensOnceAndReportsFailures(t *testing.T) {
 	for i, helper := range []string{`echo "Session ready: x"; sleep 5`, `echo snapcast-session 2; echo ready x; sleep 5`} {
 		start := time.Now()
 		other := &ProcessFeeder{Command: []string{"sh", "-c", helper}}
-		if err := other.Open(context.Background(), fmt.Sprintf("dms-5%d", i), "/music/e.flac"); err == nil {
+		if err := other.Open(context.Background(), fmt.Sprintf("dms-5%d", i), "/music/e.flac", ""); err == nil {
 			t.Errorf("%q: another protocol must fail Open", helper)
 		}
 		if time.Since(start) > 3*time.Second {
@@ -97,7 +104,7 @@ func TestProcessFeederOpensOnceAndReportsFailures(t *testing.T) {
 	// read on it times out instead of hitting the end.
 	open := &ProcessFeeder{Command: []string{"bash", "-c",
 		`read -t 1 _; [ $? -gt 128 ] || exit 1; echo snapcast-session 1; echo ready x; sleep 1`}}
-	if err := open.Open(context.Background(), "dms-6", "/music/f.flac"); err != nil {
+	if err := open.Open(context.Background(), "dms-6", "/music/f.flac", ""); err != nil {
 		t.Errorf("stdin closed or not a pipe: %v", err)
 	}
 }

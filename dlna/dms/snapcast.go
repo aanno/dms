@@ -103,7 +103,8 @@ func (server *Server) serveSnapcastSession(w http.ResponseWriter, r *http.Reques
 			// ffmpeg does for transcoding).
 			absPath, err := filepath.Abs(filepath.Join(server.rootPath, filePath))
 			if err == nil {
-				err = server.SnapcastFeeder.Open(r.Context(), stream, absPath)
+				itemURL := "http://" + r.Host + r.URL.RequestURI()
+				err = server.SnapcastFeeder.Open(r.Context(), stream, absPath, itemURL)
 			}
 			if err != nil {
 				// No session after all: the renderer gets the media instead.

@@ -69,7 +69,7 @@ func daemonDir() (string, error) {
 }
 
 // Open implements SessionFeeder.
-func (f *DaemonFeeder) Open(ctx context.Context, stream, path string) error {
+func (f *DaemonFeeder) Open(ctx context.Context, stream, path, itemURL string) error {
 	timeout := f.ReadyTimeout
 	if timeout == 0 {
 		timeout = 10 * time.Second
@@ -100,9 +100,13 @@ func (f *DaemonFeeder) Open(ctx context.Context, stream, path string) error {
 	if _, err := readFrame(r, frameWelcome, nil); err != nil {
 		return fmt.Errorf("snapcast daemon: %w", err)
 	}
-	if err := writeFrame(conn, frameOpenSession, map[string]any{
+	open := map[string]any{
 		"stream": stream, "path": path, "port": f.Port, "control_tcp_port": f.ControlPort,
-	}); err != nil {
+	}
+	if itemURL != "" {
+		open["url"] = itemURL // optional: older daemons ignore it
+	}
+	if err := writeFrame(conn, frameOpenSession, open); err != nil {
 		return fmt.Errorf("snapcast daemon: %w", err)
 	}
 	var opened struct {

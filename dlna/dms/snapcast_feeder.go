@@ -34,8 +34,10 @@ type SessionFeeder interface {
 	// Open makes sure that a session plays the file at path as stream, and returns
 	// once the stream exists on the Snapcast server (renderers can join it). An
 	// open session for stream is reused. The session starts paused: the renderer's
-	// Play starts it.
-	Open(ctx context.Context, stream, path string) error
+	// Play starts it. itemURL ("" if none) is the item's ordinary URL, published as
+	// the stream's metadata url: a renderer moved onto the stream by a Snapcast
+	// controller reports it to its control point.
+	Open(ctx context.Context, stream, path, itemURL string) error
 }
 
 // snapcastStreamName is the Snapcast stream of an item's session: the same item
@@ -72,7 +74,7 @@ type feederSession struct {
 }
 
 // Open implements SessionFeeder.
-func (f *ProcessFeeder) Open(ctx context.Context, stream, path string) error {
+func (f *ProcessFeeder) Open(ctx context.Context, stream, path, itemURL string) error {
 	f.mu.Lock()
 	if f.sessions == nil {
 		f.sessions = make(map[string]*feederSession)
@@ -81,7 +83,7 @@ func (f *ProcessFeeder) Open(ctx context.Context, stream, path string) error {
 	if !running {
 		s = &feederSession{ready: make(chan struct{})}
 		f.sessions[stream] = s
-		go f.run(stream, path, s)
+		go f.run(stream, path, itemURL, s)
 	}
 	f.mu.Unlock()
 
@@ -100,7 +102,7 @@ func (f *ProcessFeeder) Open(ctx context.Context, stream, path string) error {
 }
 
 // run starts the helper for stream and waits for it to end.
-func (f *ProcessFeeder) run(stream, path string, s *feederSession) {
+func (f *ProcessFeeder) run(stream, path, itemURL string, s *feederSession) {
 	var readyOnce sync.Once
 	markReady := func(err error) {
 		readyOnce.Do(func() {
@@ -117,6 +119,10 @@ func (f *ProcessFeeder) run(stream, path string, s *feederSession) {
 	}()
 
 	args := append(append([]string{}, f.Command[1:]...), "--paused", path, stream)
+	if itemURL != "" {
+		// gst-snapcast-session takes options after its arguments too.
+		args = append(args, "--item-url", itemURL)
+	}
 	cmd := exec.Command(f.Command[0], args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
