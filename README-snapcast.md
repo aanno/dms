@@ -33,12 +33,65 @@ Code: `dlna/dms/snapcast.go` (the negotiation), `dlna/dms/snapcast_daemon.go`
 `dlna/dms/snapcast_feeder.go` (the `SessionFeeder` interface, and `ProcessFeeder`:
 dms runs the helper itself, with `-snapcastFeeder`).
 
+## How dms plugs into gstreamer-snapcast-rs
+
+**dms contains no GStreamer, no cgo and no Rust.** It stays a plain Go program. All
+the Snapcast and GStreamer work happens in two programs of gstreamer-snapcast-rs that
+dms reaches over a Unix socket:
+
+| Piece | From | What it does |
+|---|---|---|
+| `gst-snapcast-daemon` | gstreamer-snapcast-rs; no GStreamer in it | The per-user Snapcast server: the stream port (1704) for the renderers, JSON-RPC (1705), and Snapweb (1780, if installed). It starts and supervises one helper per session |
+| `gst-snapcast-session` | gstreamer-snapcast-rs | Decodes the file with GStreamer into `snapsink`. It obeys play, pause and seek, and publishes the position, duration, state, the file's tags and the item's URL |
+| `snapsrc` and the gmrender fork | gstreamer-snapcast-rs, and the fork | The renderer's side: they play `snapcast-tcp://` URIs and map UPnP actions to the session |
+
+**What dms itself does**, and so what any media server has to do to plug in:
+
+1. **Offer the session** on its existing resource handler (`snapcast.go`). A `GET`
+   or `HEAD` whose `Accept` header names `audio/x-snapcast-tcp` gets the session's
+   URI as the body (one line, `Content-Type: audio/x-snapcast-tcp`) instead of the
+   media. The URI comes from the `-snapcastStream` template.
+2. **Give each item a stream of its own** (`dms-<hash of its path>`), so that
+   renderers that play the same item meet in one session.
+3. **Open the session before answering the `GET`** (`snapcast_daemon.go`, about
+   200 lines). That takes one connection to
+   `$XDG_RUNTIME_DIR/gst-snapcast/daemon.sock` and two exchanges. Each frame is a
+   type byte, a little-endian `u32` length, and a JSON payload:
+   - `Hello {version: 2, pid, log_id}` → `Welcome`;
+   - `OpenSession {stream, path, port, control_tcp_port, url}` →
+     `SessionOpened {stream, pid, reused}`, or `Error {kind, message}`.
+
+   If nothing answers on the socket, dms starts `gst-snapcast-daemon`. On an error
+   or after 10 s, it serves the media as before.
+4. **Nothing else.** dms is not in the control path: play, pause, seek, the end of
+   the track and the volume go between the renderers, the Snapcast server and the
+   helper. dms doesn't track rooms either. Sessions close by themselves when idle,
+   and they outlive dms.
+
+Steps 1–3 fit any media server in any language. The daemon is the integration point
+for programs without GStreamer. The full protocol is in gstreamer-snapcast-rs:
+`docs/shared-server.md` ("IPC protocol"), `docs/session-sender.md` (the sessions)
+and `docs/dlna-snapcast-protocol.md` (the negotiation).
+
+**What has to be done to run it:**
+
+1. In gstreamer-snapcast-rs, run `make install`. It installs the daemon, the helper
+   and `snapsrc` for your user (`~/.local`). Optionally, run
+   `scripts/fetch-snapweb.sh` for Snapweb.
+2. Start dms with `-snapcastStream 'snapcast-tcp://{host}:1704/{stream}?control=1705'`
+   (the example below).
+3. On each renderer machine, install `snapsrc` (`make install` again) and start the
+   gmrender fork with `--snapcast-sessions`.
+
+The control points (e.g. BubbleUPnP) need nothing. While a session plays, Snapweb is
+at `http://<dms host>:1780`.
+
 ## Options
 
 | Option | Meaning |
 |---|---|
 | `-snapcastStream <uri>` | The session URI offered to renderers. `{host}` is this machine (its IPv4 address if it has one), and `{stream}` is the item's stream. Repeatable, once per Snapcast transport (`snapcast-tcp://`, later `snapcast-ws://`), most preferred first |
-| `-snapcastFeeder "<command> <options>"` | Optional: dms runs this helper itself, per session, with its options **quoted as one argument**; dms appends `--paused <file> <stream>`. Default (if `-snapcastStream` has `{stream}`): dms asks the Snapcast daemon, which runs `gst-snapcast-session` |
+| `-snapcastFeeder "<command> <options>"` | Optional: dms runs this helper itself, per session, with its options **quoted as one argument**; dms appends `--paused <file> <stream> --item-url <the item's URL>`. Default (if `-snapcastStream` has `{stream}`): dms asks the Snapcast daemon, which runs `gst-snapcast-session` |
 
 Without `{stream}`, every item points at one fixed stream that something else feeds,
 and `-snapcastFeeder` isn't used. That's useful for testing renderers.
