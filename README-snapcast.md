@@ -23,8 +23,9 @@ the tests (`docs/dlna-tests.md`). The matching renderer is the
    `dms-<hash of its path>`. A second request for the same item reuses the running
    session; that's how a second room joins.
 5. The helper obeys the session's play, pause and seek itself (they reach it
-   through the Snapcast server), and it exits when the session has been idle for a
-   while.
+   through the Snapcast server). It pauses the session when no room has listened
+   for 5 s (all left or moved on: "unheard"), and it exits when the session has
+   been idle for a while.
 6. Any other request gets the media as before. If the helper can't start, the
    renderer gets the media too.
 
@@ -136,14 +137,22 @@ replaced. The rest of this section is the practical part.
     playing for that long (at the end of the track, or never started).
   - **`--pause-exit SECS`** (default 1800, 30 minutes): a paused session closes after
     that long, so a listener can pause and resume.
+  - **`--unheard-pause SECS`** (default 5, `0`: never): when no room has listened
+    for that long, the session pauses and closes after `--idle-exit` (not
+    `--pause-exit`). A room that comes back, or a `play`, ends it. The helper
+    learns the number of listeners from the daemon (through `snapsink`'s
+    `snapcast-stream-listeners` message).
   - **`--port`, `--control-port`** (1704, port + 1): the Snapcast stream port and the
     JSON-RPC port. They must match `-snapcastStream`.
-  - dms adds `--paused`: the renderer's play starts the session.
+  - dms adds `--paused`: the renderer's play starts the session, and
+    `--item-url URL`: the item's URL, published as the stream's metadata `url`, so
+    that a room moved onto the stream in Snapweb can show its control point the
+    item.
   - All sessions go to the per-user Snapcast server (`gst-snapcast-daemon`), on one
     port. There is no `--mode` any more.
 - **The protocol** (version 1): stdout carries only lines `<word>[ <text>]`, first
-  `snapcast-session 1`, then `ready <stream>`, `ended`, `closing <reason>`,
-  `error <text>`; dms ignores words it doesn't know and refuses another version.
+  `snapcast-session 1`, then `ready <stream>`, `ended`, `unheard`, `closing
+  <reason>`, `error <text>`; dms ignores words it doesn't know and refuses another version.
   stderr is free text. The helper's parent (the daemon, or dms with
   `-snapcastFeeder`) keeps its stdin open and never writes to it; when the parent
   exits, stdin closes and the helper ends.
@@ -200,7 +209,64 @@ With `-snapcastFeeder`, dms logs the helper itself:
 | `… socket path … is N bytes, but Unix sockets allow at most 107` | `XDG_RUNTIME_DIR` is too long | Use the normal `/run/user/<uid>` |
 | The renderer plays the plain file instead of a session | The renderer doesn't ask (gmrender without `--snapcast-sessions`, or without `snapsrc` installed), or the session didn't open (see dms's log) | Check gmrender's startup line `Asking servers for Snapcast sessions`, and dms's `snapcast session …` lines |
 
-## Status
+## Before a pull request upstream
 
-Proof of concept, not meant for upstream as it is. A possible second `SessionFeeder`
-would run ffmpeg into the Snapcast daemon's socket, without GStreamer.
+Proof of concept, on the branch `aanno/fixes`; not ready for upstream as it is. The
+maintainer is interested (2026-12-02). The fork touches upstream's code in two
+places only (two `Server` fields, and one call in the `/res` handler); the rest is
+in new files (`snapcast*.go`, about 600 lines and 220 lines of tests, plus the flags
+in `main.go`). What has to be done:
+
+1. **An extension interface for other representations.** Today the `/res` handler
+   calls `serveSnapcastSession`, and `Server` has two Snapcast fields. Instead, a
+   general interface, with Snapcast as one implementation:
+
+   ```go
+   // A Representation offers an item in another form than its media, to
+   // renderers that ask for one of its MIME types in their Accept header.
+   type Representation interface {
+       MimeTypes() []string // e.g. "audio/x-snapcast-tcp", most preferred first
+       // Offer answers the request with the representation: the chosen type
+       // and a body (for Snapcast, the session's URI). ok=false: serve the media.
+       Offer(ctx context.Context, filePath, mimeType string, r *http.Request) (body []byte, ok bool, err error)
+   }
+   ```
+
+   `Server` gets `Representations []Representation`. dms's core does the
+   negotiation once for all of them (`Accept` with q values, `Vary: Accept`, `HEAD`
+   and `GET`, the fallback to the media), and knows no Snapcast word. The Snapcast
+   part (`snapcast*.go`: the URI templates, a stream per item, the daemon client)
+   moves into a package of its own (e.g. `dlna/dms/snapcast`), registered from
+   `main.go` when `-snapcastStream` is given. Another use of the same interface: a
+   live transcode or a stream URL from an external tool.
+2. **Decide on `-snapcastFeeder`** (`ProcessFeeder`: dms runs the helper itself).
+   It was the PoC's first way and is now only an option for testing. Leave it out
+   of the PR (smaller, one way to do it), or keep it as the general form ("run
+   this command per item, and offer what it prints").
+3. **Where users get the daemon:** with the default, dms needs `gst-snapcast-daemon`
+   and `gst-snapcast-session` from gstreamer-snapcast-rs. Today only `make install`
+   or its tarball (`make dist`); distribution packages would help. Without them,
+   dms works as before (it serves the media).
+4. **The daemon's protocol as a stable contract:** `Hello` (version 2) and
+   `OpenSession` are documented in gstreamer-snapcast-rs (`docs/shared-server.md`,
+   "IPC protocol"). Before upstream depends on them, name them stable there, with
+   the rule for changes (new fields are optional; incompatible changes raise the
+   version).
+5. **Split into PRs,** rebased on upstream's current master: the interface with
+   the negotiation first (with a test representation), then the Snapcast
+   representation. The flags get their final names with the maintainer
+   (`-snapcastStream` may stay; "PoC" goes from the help texts).
+6. **Tests and style:** the Go tests exist (`snapcast_test.go`,
+   `snapcast_daemon_test.go`); add tests for the general negotiation. `gofmt` lists
+   `dlna/dms/dms.go`, but upstream's own file does that too; leave it alone.
+7. **Docs:** a section in upstream's `README.md` instead of this file, with the
+   protocol in gstreamer-snapcast-rs (`docs/dlna-snapcast-protocol.md`).
+
+**Why the renderer's fork has more code** (gmrender, about 1,240 lines of C): the
+renderer is in the control path (every UPnP action has to go to the session, and
+back), it keeps one volume per room in step with Snapweb and the desktop's mixer,
+and it carries a PipeWire stopgap. dms only answers one request and hands the
+session to the daemon. Details: `README-snapcast.md` in the gmrender fork.
+
+Later, maybe: a second implementation that runs ffmpeg into the Snapcast daemon's
+socket, without GStreamer.
