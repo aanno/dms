@@ -239,7 +239,17 @@ in `main.go`). What has to be done:
    moves into a package of its own (e.g. `dlna/dms/snapcast`), registered from
    `main.go` when `-snapcastStream` is given. Another use of the same interface: a
    live transcode or a stream URL from an external tool.
-2. **Decide on `-snapcastFeeder`** (`ProcessFeeder`: dms runs the helper itself).
+
+   **Built (2026-12-05)** on the branch `aanno/representation`, one commit on
+   upstream's master at v1.9.1 (`9472fa7`), without a Snapcast word: the PR
+   candidate. The interface as built is `MimeTypes()` and
+   `Offer(r *http.Request, item RepresentationItem, mimeType string) (body []byte, ok bool, err error)`;
+   the item carries its path in `Server.FS`, its real path (upstream's
+   `realFilePath`, for external tools) and its media type. Only regular files under
+   the media root qualify, as for upstream's transcodes since v1.9.0. A failing or
+   non-applying representation passes on to the next, then to the media. Seven tests
+   with a fake representation (`representation_test.go`), and a CHANGELOG entry.
+2. **Decided (2026-12-05): `-snapcastFeeder` stays out of the PR.** Was: decide on `-snapcastFeeder` (`ProcessFeeder`: dms runs the helper itself).
    It was the PoC's first way and is now only an option for testing. Leave it out
    of the PR (smaller, one way to do it), or keep it as the general form ("run
    this command per item, and offer what it prints").
@@ -247,7 +257,8 @@ in `main.go`). What has to be done:
    and `gst-snapcast-session` from gstreamer-snapcast-rs. Today only `make install`
    or its tarball (`make dist`); distribution packages would help. Without them,
    dms works as before (it serves the media).
-4. **The daemon's protocol as a stable contract:** `Hello` (version 2) and
+4. **Done (2026-12-05): the daemon's protocol is a stable contract**
+   (gstreamer-snapcast-rs `docs/shared-server.md`, "Stability"). Was: `Hello` (version 2) and
    `OpenSession` are documented in gstreamer-snapcast-rs (`docs/shared-server.md`,
    "IPC protocol"). Before upstream depends on them, name them stable there, with
    the rule for changes (new fields are optional; incompatible changes raise the
