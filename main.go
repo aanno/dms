@@ -26,6 +26,7 @@ import (
 	"github.com/nfnt/resize"
 
 	"github.com/anacrolix/dms/dlna/dms"
+	"github.com/anacrolix/dms/dlna/dms/snapcast"
 	"github.com/anacrolix/dms/rrcache"
 )
 
@@ -53,6 +54,7 @@ type dmsConfig struct {
 	AllowedIpNets       []*net.IPNet `json:"-"` // Parsed IP networks, not directly from JSON
 	AllowDynamicStreams bool
 	TranscodeLogPattern string
+	SnapcastStreams     []string
 }
 
 func (config *dmsConfig) load(configPath string) {
@@ -142,6 +144,13 @@ func mainErr() error {
 	transcodeLogPattern := flag.String("transcodeLogPattern", "", "pattern where to write transcode logs to. The [tsname] placeholder is replaced with the name of the item currently being played. The default is $HOME/.dms/log/[tsname]")
 	flag.BoolVar(&config.NoTranscode, "noTranscode", false, "disable transcoding")
 	flag.BoolVar(&config.NoProbe, "noProbe", false, "disable media probing with ffprobe")
+	flag.Func("snapcastStream", "offer audio items as this Snapcast session URI to renderers that ask for its transport (\"Accept: audio/x-snapcast-tcp\" for snapcast-tcp://), for synchronized multiroom playback; repeat for more transports, most preferred first. {host} is this machine (IPv4 if possible); {stream} gives each item a session of its own, opened by the Snapcast daemon gst-snapcast-daemon. E.g. snapcast-tcp://{host}:1704/{stream}?control=1705", func(v string) error {
+		if snapcast.MimeType(v) == "" {
+			return fmt.Errorf("not a Snapcast session URI (snapcast-tcp:// or snapcast-ws://): %q", v)
+		}
+		config.SnapcastStreams = append(config.SnapcastStreams, v)
+		return nil
+	})
 	flag.BoolVar(&config.StallEventSubscribe, "stallEventSubscribe", false, "workaround for some bad event subscribers")
 	flag.DurationVar(&config.NotifyInterval, "notifyInterval", 30*time.Second, "interval between SSPD announces")
 	flag.BoolVar(&config.IgnoreHidden, "ignoreHidden", false, "ignore hidden files and directories")
@@ -258,6 +267,7 @@ func mainErr() error {
 		ForceTranscodeTo:    config.ForceTranscodeTo,
 		TranscodeLogPattern: config.TranscodeLogPattern,
 		NoProbe:             config.NoProbe,
+		Representations:     representations(config.SnapcastStreams),
 		Icons: func() []dms.Icon {
 			var icons []dms.Icon
 			for _, size := range config.DeviceIconSizes {
@@ -429,4 +439,18 @@ func makeIpNets(s string) []*net.IPNet {
 		}
 	}
 	return nets
+}
+
+// representations are the other forms of items that dms offers: Snapcast sessions
+// with -snapcastStream.
+func representations(snapcastStreams []string) (reps []dms.Representation) {
+	if len(snapcastStreams) == 0 {
+		return nil
+	}
+	rep, err := snapcast.New(snapcastStreams)
+	if err != nil {
+		slog.Error("-snapcastStream", "error", err)
+		os.Exit(2)
+	}
+	return append(reps, rep)
 }
