@@ -1,5 +1,5 @@
 // Package snapcast offers audio items as Snapcast sessions, for synchronized
-// multiroom playback: a dms.Representation (protocol: docs/dlna-snapcast-protocol.md
+// multiroom playback: a dms.Representation (protocol: docs/dlna/dlna-snapcast-protocol.md
 // in gstreamer-snapcast-rs).
 //
 // A renderer that can play Snapcast sessions asks for an item's /res URL (HEAD or

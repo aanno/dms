@@ -6,8 +6,8 @@ play in sync. Pause, seek and the end of the track act on every room in the sess
 
 It is built with
 [gstreamer-snapcast-rs](https://github.com/aanno/gstreamer-snapcast-rs), which also
-has the design (`docs/dlna-design.md`), the protocol (`docs/dlna-snapcast-protocol.md`) and
-the tests (`docs/dlna-tests.md`). The matching renderer is the
+has the design (`docs/dlna/dlna-design.md`), the protocol (`docs/dlna/dlna-snapcast-protocol.md`) and
+the tests (`docs/dlna/dlna-tests.md`). The matching renderer is the
 [gmrender-resurrect fork](https://github.com/aanno/gmrender-resurrect) (branch
 `aanno/snapcast-on-representation`) with `--snapcast-sessions`. Control points (e.g. BubbleUPnP) need no changes.
 
@@ -73,7 +73,7 @@ dms reaches over a Unix socket:
 Steps 1–3 fit any media server in any language. The daemon is the integration point
 for programs without GStreamer. The full protocol is in gstreamer-snapcast-rs:
 `docs/shared-server.md` ("IPC protocol"), `docs/session-sender.md` (the sessions)
-and `docs/dlna-snapcast-protocol.md` (the negotiation).
+and `docs/dlna/dlna-snapcast-protocol.md` (the negotiation).
 
 **What has to be done to run it:**
 
@@ -231,7 +231,7 @@ Open:
    works as before (it serves the media).
 3. **The flag's final name** with the maintainer (`-snapcastStream` may stay).
 4. **Docs:** a section in upstream's `README.md` instead of this file, with the
-   protocol in gstreamer-snapcast-rs (`docs/dlna-snapcast-protocol.md`).
+   protocol in gstreamer-snapcast-rs (`docs/dlna/dlna-snapcast-protocol.md`).
 
 **Why the renderer's fork has more code** (gmrender, about 1,240 lines of C): the
 renderer is in the control path (every UPnP action has to go to the session, and
