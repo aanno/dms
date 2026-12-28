@@ -1,0 +1,7 @@
+{
+  "path": "/home/me/Music",
+  "friendlyName": "dms snapcast",
+  "snapcastStreams": ["snapcast-tcp://{host}:1704/{stream}?control=1705"],
+  "ignoreHidden": true,
+  "ignoreUnreadable": true
+}

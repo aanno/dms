@@ -1,0 +1,28 @@
+# A systemd user unit for dms with Snapcast sessions (README-snapcast.md).
+#
+#   cp contrib/dms-snapcast.json ~/.config/dms/   # then set "path" in it
+#   cp contrib/dms-snapcast.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now dms-snapcast
+#   journalctl --user -u dms-snapcast -f
+#
+# dms starts the Snapcast daemon gst-snapcast-daemon when a session is first asked
+# for. The daemon then runs in this service's cgroup: it stops with dms, and the
+# sessions end. To keep them across dms restarts, run the daemon as its own service
+# instead (README-snapcast.md, "Config file and systemd").
+
+[Unit]
+Description=dms, a DLNA media server, with Snapcast sessions
+Documentation=https://github.com/aanno/dms/blob/aanno/snapcast-on-representation/README-snapcast.md
+
+[Service]
+# gstreamer-snapcast-rs's `make install` puts the daemon into ~/.local/bin, which is
+# not on a user service's PATH.
+Environment=GST_SNAPCAST_DAEMON=%h/.local/bin/gst-snapcast-daemon
+# The fork's dms binary (`go build` on the branch aanno/snapcast-on-representation).
+ExecStart=/usr/local/bin/dms -config %h/.config/dms/dms-snapcast.json
+Restart=always
+RestartSec=12
+
+[Install]
+WantedBy=default.target

@@ -77,11 +77,11 @@ and `docs/dlna/dlna-snapcast-protocol.md` (the negotiation).
 
 **What has to be done to run it:**
 
-1. In gstreamer-snapcast-rs, run `make install`. It installs the daemon, the helper
-   and `snapsrc` for your user (`~/.local`). Optionally, run
-   `scripts/fetch-snapweb.sh` for Snapweb.
+1. In gstreamer-snapcast-rs, run `make install`. It installs the daemon, the helper,
+   `snapsrc` and Snapweb for your user (`~/.local`).
 2. Start dms with `-snapcastStream 'snapcast-tcp://{host}:1704/{stream}?control=1705'`
-   (the example below).
+   (the example below), or with a config file and as a systemd service
+   ([below](#config-file-and-systemd)).
 3. On each renderer machine, install `snapsrc` (`make install` again) and start the
    gmrender fork with `--snapcast-sessions`.
 
@@ -115,6 +115,36 @@ daemon's binary, or `GST_SNAPCAST_SESSION`), waits until it is ready, and superv
 it. **Sessions outlive dms:** a restarted dms asks again and gets the running session
 (`reused=true`), so rooms keep playing. The stream and control ports come from the
 first `snapcast-tcp://` `-snapcastStream`.
+
+## Config file and systemd
+
+[`contrib/dms-snapcast.json`](contrib/dms-snapcast.json) is an example config file
+(`dms -config <file>`). The session URIs are the key `snapcastStreams`, a **list**,
+plural unlike the flag. dms warns about keys it doesn't know (`unknown key in the
+config file, ignored`): a misspelled key would otherwise leave its option at the
+default, here dms without Snapcast.
+
+[`contrib/dms-snapcast.service`](contrib/dms-snapcast.service) is a systemd user unit
+for it; the comments at its top say how to install it. It sets
+`GST_SNAPCAST_DAEMON=%h/.local/bin/gst-snapcast-daemon`, because a user service's
+`PATH` doesn't have `~/.local/bin`, and without the daemon dms opens no sessions (it
+warns at the start: `gst-snapcast-daemon isn't on PATH`).
+
+**The daemon stops with dms.** The daemon dms starts runs in the dms service's
+cgroup, so stopping or restarting the service (also `Restart=always` after a crash)
+stops the daemon, and every session ends. An option to keep sessions across dms
+restarts is to run the daemon as its own service: gstreamer-snapcast-rs's `make install`
+installs `gst-snapcast-daemon.service`. Enable it
+(`systemctl --user enable --now gst-snapcast-daemon`), and add to dms's unit
+(`systemctl --user edit dms-snapcast`):
+
+```ini
+[Unit]
+Wants=gst-snapcast-daemon.service
+After=gst-snapcast-daemon.service
+```
+
+dms then finds the running daemon on its socket and starts none.
 
 ## The helper: `gst-snapcast-session`
 
