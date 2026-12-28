@@ -16,7 +16,9 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,12 +66,50 @@ func (config *dmsConfig) load(configPath string) {
 		return
 	}
 	defer file.Close()
-	decoder := json.NewDecoder(file)
-	err = decoder.Decode(&config)
+	data, err := io.ReadAll(file)
+	if err != nil {
+		slog.Info("config error", "config_file", configPath, "error", err)
+		return
+	}
+	err = json.Unmarshal(data, &config)
 	if err != nil {
 		slog.Info("config error", "error", err)
 		return
 	}
+	// encoding/json ignores keys it doesn't know, so a typo would silently
+	// leave its option at the default.
+	for _, key := range unknownConfigKeys(data) {
+		slog.Warn("unknown key in the config file, ignored", "config_file", configPath, "key", key)
+	}
+}
+
+// unknownConfigKeys returns the top-level keys of the JSON object data that match
+// no field of dmsConfig. Like encoding/json, it matches the names case-insensitively.
+func unknownConfigKeys(data []byte) (unknown []string) {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(data, &keys) != nil {
+		return nil
+	}
+	known := make(map[string]bool)
+	t := reflect.TypeOf(dmsConfig{})
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "-" {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		known[strings.ToLower(name)] = true
+	}
+	for key := range keys {
+		if !known[strings.ToLower(key)] {
+			unknown = append(unknown, key)
+		}
+	}
+	sort.Strings(unknown)
+	return unknown
 }
 
 // default config
