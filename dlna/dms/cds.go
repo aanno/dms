@@ -337,9 +337,10 @@ func folderObject(cdsObject object, fileInfo fs.FileInfo, childCount int) upnpav
 }
 
 // containerListing is what readContainer needs from the file system: the
-// folder's files, and its subfolders that have entries of interest, with their
-// child counts. Cached (browseCache); the files are judged when their objects
-// are made, which also depends on the request.
+// folder's files of interest, and its subfolders that have entries of interest,
+// with their child counts. Cached (browseCache). Judging the files here, without
+// making their objects, gives the number of entries before the page is chosen:
+// only the page's files are probed.
 func (me *contentDirectoryService) containerListing(o object) ([]browseListingEntry, error) {
 	value, err := me.browseCache.get(browseCacheKey{browseCacheListing, o.Path}, func() (any, error) {
 		fileInfos, err := o.readDir(me.FS)
@@ -348,11 +349,18 @@ func (me *contentDirectoryService) containerListing(o object) ([]browseListingEn
 		}
 		entries := make([]browseListingEntry, 0, len(fileInfos))
 		for _, fi := range fileInfos {
+			child := object{path.Join(o.Path, fi.Name()), me.RootObjectPath}
 			if !fi.IsDir() {
-				entries = append(entries, browseListingEntry{info: fi})
+				ofInterest, err := me.isOfInterest(child, fi)
+				if err != nil {
+					me.Logger.Info("error with object", "path", child.FilePath(), "error", err)
+					continue
+				}
+				if ofInterest {
+					entries = append(entries, browseListingEntry{info: fi})
+				}
 				continue
 			}
-			child := object{path.Join(o.Path, fi.Name()), me.RootObjectPath}
 			ignored, err := me.IgnorePath(child.FilePath())
 			if err != nil {
 				me.Logger.Info("error with object", "path", child.FilePath(), "error", err)
@@ -378,6 +386,19 @@ func (me *contentDirectoryService) readContainer(
 	o object,
 	host, userAgent string,
 ) (ret []interface{}, err error) {
+	ret, _, err = me.readContainerPage(o, host, userAgent, 0, 0)
+	return
+}
+
+// readContainerPage returns the upnpav objects of the entries from start, at
+// most count of them (0: all), and the number of entries. Only these entries'
+// objects are made, so only their files are probed. An entry whose object can't
+// be made is left out of the page; total still counts it.
+func (me *contentDirectoryService) readContainerPage(
+	o object,
+	host, userAgent string,
+	start, count int,
+) (ret []interface{}, total int, err error) {
 	entries, err := me.containerListing(o)
 	if err != nil {
 		return
@@ -395,7 +416,14 @@ func (me *contentDirectoryService) readContainer(
 		}
 	}
 	sort.Sort(sfis)
-	for _, fi := range sfis.fileInfoSlice {
+	page := sfis.fileInfoSlice
+	total = len(page)
+	start = min(max(start, 0), total)
+	page = page[start:]
+	if count > 0 && count < len(page) {
+		page = page[:count]
+	}
+	for _, fi := range page {
 		child := object{path.Join(o.Path, fi.Name()), me.RootObjectPath}
 		if fi.IsDir() {
 			ret = append(ret, folderObject(child, fi, childCounts[fi.Name()]))
@@ -459,24 +487,19 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 		switch browse.BrowseFlag {
 		case "BrowseDirectChildren":
 			var objs []interface{}
+			var totalMatches int
 			if me.OnBrowseDirectChildren == nil {
-				objs, err = me.readContainer(obj, host, userAgent)
+				objs, totalMatches, err = me.readContainerPage(obj, host, userAgent, browse.StartingIndex, browse.RequestedCount)
 			} else {
 				objs, err = me.OnBrowseDirectChildren(obj.Path, obj.RootObjectPath, host, userAgent)
+				totalMatches = len(objs)
+				objs = objs[min(max(browse.StartingIndex, 0), len(objs)):]
+				if browse.RequestedCount > 0 && browse.RequestedCount < len(objs) {
+					objs = objs[:browse.RequestedCount]
+				}
 			}
 			if err != nil {
 				return nil, upnp.Errorf(upnpav.NoSuchObjectErrorCode, "%s", err.Error())
-			}
-			totalMatches := len(objs)
-			objs = objs[func() (low int) {
-				low = browse.StartingIndex
-				if low > len(objs) {
-					low = len(objs)
-				}
-				return
-			}():]
-			if browse.RequestedCount != 0 && int(browse.RequestedCount) < len(objs) {
-				objs = objs[:browse.RequestedCount]
 			}
 			result, err := xml.Marshal(objs)
 			if err != nil {

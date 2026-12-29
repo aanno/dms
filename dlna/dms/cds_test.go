@@ -1,12 +1,15 @@
 package dms
 
 import (
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/anacrolix/dms/upnpav"
@@ -79,5 +82,55 @@ func TestVideoItemHasProbedResolution(t *testing.T) {
 	}
 	if got := item.Res[0].Resolution; got != "1920x1080" {
 		t.Errorf("resolution %q, want 1920x1080", got)
+	}
+}
+
+// countingFFProbeCache reports every file as probed and counts the lookups.
+type countingFFProbeCache struct{ gets *atomic.Int64 }
+
+func (countingFFProbeCache) Set(interface{}, interface{}) {}
+
+func (c countingFFProbeCache) Get(interface{}) (interface{}, bool) {
+	c.gets.Add(1)
+	return (*ffprobe.Info)(nil), true
+}
+
+func TestBrowseProbesOnlyThePage(t *testing.T) {
+	root := t.TempDir()
+	for i := range 100 {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("%03d.flac", i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "notes.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var gets atomic.Int64
+	cds := &contentDirectoryService{Server: &Server{
+		FS:             os.DirFS(root),
+		RootObjectPath: "./",
+		FFProbeCache:   countingFFProbeCache{&gets},
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}}
+	args := `<u:Browse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1">` +
+		`<ObjectID>0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>` +
+		`<Filter>*</Filter><StartingIndex>10</StartingIndex><RequestedCount>10</RequestedCount>` +
+		`</u:Browse>`
+	resp, err := cds.Handle("Browse", []byte(args), httptest.NewRequest("POST", "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]string)
+	for _, arg := range resp {
+		got[arg[0]] = arg[1]
+	}
+	if got["NumberReturned"] != "10" || got["TotalMatches"] != "100" {
+		t.Errorf("NumberReturned %s, TotalMatches %s; want 10 of 100", got["NumberReturned"], got["TotalMatches"])
+	}
+	if !strings.Contains(got["Result"], "010.flac") || strings.Contains(got["Result"], "020.flac") {
+		t.Errorf("the page isn't items 10 to 19: %s", got["Result"])
+	}
+	if n := gets.Load(); n != 10 {
+		t.Errorf("%d probe lookups, want 10 (the page)", n)
 	}
 }
