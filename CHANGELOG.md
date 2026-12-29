@@ -9,6 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - `Representations` option on `dms.Server`: other forms of an item, such as a stream URL that an external tool opens for it, which a renderer asks for by naming their MIME type in the `Accept` header of its request for the item's resource URL. Other requests, including those that accept only by wildcard, get the media as before, now with `Vary: Accept`.
 - `-snapcastStream` option: audio items as Snapcast sessions, for synchronized multiroom playback (package `dlna/dms/snapcast`). A renderer that asks for `audio/x-snapcast-tcp` gets the session URI; with `{stream}` in the URI, each item gets a session of its own, opened by the Snapcast daemon from [gstreamer-snapcast-rs](https://github.com/aanno/gstreamer-snapcast-rs). If no session can open (the daemon can't be started and none runs, or a malformed URI), dms exits at startup with status 78.
+- Once `-browseCacheTTL` has passed, a folder is answered at once from what was kept, and read again in the background (at most 4 folders at once); only the first browse of a folder after dms starts waits for the file system. A change found that way also refreshes the folders above it, whose child counts depend on it.
+- `-browseCacheTTL` (default 5 minutes, `0` disables): browsing keeps what it found in a folder's file system for that long, its entries, child counts and whether it has anything playable. A control point that pages through a folder, or comes back to it, then waits only for the first request; changes in the folders show after that time. A request for a folder that is still being read waits for that read instead of starting another one, so a control point that gave up and asks again gets the result as soon as it is there.
+
+### Changed
+- A Browse request with `StartingIndex` and `RequestedCount` probes only the items of the requested page with ffprobe, instead of every item in the folder. Files are judged without making their objects, so `TotalMatches` is still the number of all entries.
+- Browsing a folder of folders makes far fewer file system calls, which counts on network mounts: the search for a playable item in each subfolder no longer stats every regular file, as the directory listing has its type. A root of 800 artist folders (1,200 albums, 12,000 tracks) took about 20,400 calls per Browse request, now 7,200.
+
+### Fixed
+- Video items show their probed resolution again, in the original resource and in the transcoded ones. The probe's result was assigned to a shadowed variable, so the resolution was always empty.
 
 ---
 

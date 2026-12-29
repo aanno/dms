@@ -47,6 +47,7 @@ type dmsConfig struct {
 	NoTranscode         bool
 	ForceTranscodeTo    string
 	NoProbe             bool
+	BrowseCacheTTL      time.Duration
 	StallEventSubscribe bool
 	NotifyInterval      time.Duration
 	IgnoreHidden        bool
@@ -184,6 +185,7 @@ func mainErr() error {
 	transcodeLogPattern := flag.String("transcodeLogPattern", "", "pattern where to write transcode logs to. The [tsname] placeholder is replaced with the name of the item currently being played. The default is $HOME/.dms/log/[tsname]")
 	flag.BoolVar(&config.NoTranscode, "noTranscode", false, "disable transcoding")
 	flag.BoolVar(&config.NoProbe, "noProbe", false, "disable media probing with ffprobe")
+	flag.DurationVar(&config.BrowseCacheTTL, "browseCacheTTL", 5*time.Minute, "how long browsing keeps what it found in a folder (entries, child counts); changes show after this time; 0 disables")
 	flag.Func("snapcastStream", "offer audio items as this Snapcast session URI to renderers that ask for its transport (\"Accept: audio/x-snapcast-tcp\" for snapcast-tcp://), for synchronized multiroom playback; repeat for more transports, most preferred first. {host} is this machine (IPv4 if possible); {stream} gives each item a session of its own, opened by the Snapcast daemon gst-snapcast-daemon. E.g. snapcast-tcp://{host}:1704/{stream}?control=1705", func(v string) error {
 		if snapcast.MimeType(v) == "" {
 			return fmt.Errorf("not a Snapcast session URI (snapcast-tcp:// or snapcast-ws://): %q", v)
@@ -307,6 +309,7 @@ func mainErr() error {
 		ForceTranscodeTo:    config.ForceTranscodeTo,
 		TranscodeLogPattern: config.TranscodeLogPattern,
 		NoProbe:             config.NoProbe,
+		BrowseCacheTTL:      config.BrowseCacheTTL,
 		Representations:     representations(config.SnapcastStreams),
 		Icons: func() []dms.Icon {
 			var icons []dms.Icon

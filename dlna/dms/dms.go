@@ -273,6 +273,14 @@ type Server struct {
 	// Other forms of items that renderers can ask for instead of the media, by
 	// content negotiation on the resource URL (representation.go).
 	Representations []Representation
+	// How long what browsing a folder found in the file system is fresh: its
+	// entries, its child count, whether it has anything playable. Pages of a
+	// folder and folders visited again then need no file system calls. After
+	// this time a browse is answered from the kept entries and reads the folder
+	// again in the background, so changes show shortly after it. 0: nothing is
+	// kept.
+	BrowseCacheTTL time.Duration
+	browseCache    *browseCache
 	Icons           []Icon
 	// Stall event subscription requests until they drop. A workaround for
 	// some bad clients.
@@ -1005,6 +1013,9 @@ func (srv *Server) Init() (err error) {
 	}
 	srv.rootPath = srv.RootObjectPath
 	srv.RootObjectPath = "./"
+	if srv.BrowseCacheTTL > 0 {
+		srv.browseCache = newBrowseCache(srv.BrowseCacheTTL)
+	}
 	srv.eventingLogger = srv.Logger.With(slog.String("subsystem", "eventing"))
 	srv.eventingLogger.Debug("eventing logger initialized")
 	if err = srv.initServices(); err != nil {
