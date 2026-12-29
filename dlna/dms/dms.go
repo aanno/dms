@@ -270,10 +270,12 @@ type Server struct {
 	ForceTranscodeTo string
 	// Disable media probing with ffprobe
 	NoProbe bool
-	// How long what browsing a folder found in the file system is kept: its
+	// How long what browsing a folder found in the file system is fresh: its
 	// entries, its child count, whether it has anything playable. Pages of a
-	// folder and folders visited again then need no file system calls, and
-	// changes show after this time. 0: nothing is kept.
+	// folder and folders visited again then need no file system calls. After
+	// this time a browse is answered from the kept entries and reads the folder
+	// again in the background, so changes show shortly after it. 0: nothing is
+	// kept.
 	BrowseCacheTTL time.Duration
 	browseCache    *browseCache
 	Icons   []Icon

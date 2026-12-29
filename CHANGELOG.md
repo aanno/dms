@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Once `-browseCacheTTL` has passed, a folder is answered at once from what was kept, and read again in the background (at most 4 folders at once); only the first browse of a folder after dms starts waits for the file system. A change found that way also refreshes the folders above it, whose child counts depend on it.
 - `-browseCacheTTL` (default 5 minutes, `0` disables): browsing keeps what it found in a folder's file system for that long, its entries, child counts and whether it has anything playable. A control point that pages through a folder, or comes back to it, then waits only for the first request; changes in the folders show after that time. A request for a folder that is still being read waits for that read instead of starting another one, so a control point that gave up and asks again gets the result as soon as it is there.
 
 ### Changed

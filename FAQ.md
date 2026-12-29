@@ -153,7 +153,7 @@ This disables bitrate/duration metadata but improves startup time on large libra
 
 dms scans directories on demand rather than at startup, but older versions had a bug where `childCount` triggered a full recursive scan. This was fixed — upgrade to v1.7.0 or later.
 
-To show a folder of folders, dms still looks into each subfolder for its child count, which takes a while on a network mount with many folders. What it finds is kept for 5 minutes, so further pages of that folder, and coming back to it, are fast. Changes in the folders show after that time. To change it:
+To show a folder of folders, dms still looks into each subfolder for its child count, which takes a while on a network mount with many folders. What it finds is kept, so further pages of that folder, and coming back to it, are fast; only the first browse of a folder after dms starts waits. After 5 minutes a folder is read again in the background when it is browsed, while the kept entries answer at once, so changes show shortly after that time. To change it:
 
 ```
 dms -browseCacheTTL 30m
