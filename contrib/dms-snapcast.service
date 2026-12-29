@@ -23,6 +23,9 @@ Environment=GST_SNAPCAST_DAEMON=%h/.local/bin/gst-snapcast-daemon
 ExecStart=/usr/local/bin/dms -config %h/.config/dms/dms-snapcast.json
 Restart=always
 RestartSec=12
+# 78 (EX_CONFIG): Snapcast sessions can't work (dms says why). A restart wouldn't
+# help.
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=default.target

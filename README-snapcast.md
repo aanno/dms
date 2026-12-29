@@ -127,8 +127,16 @@ default, here dms without Snapcast.
 [`contrib/dms-snapcast.service`](contrib/dms-snapcast.service) is a systemd user unit
 for it; the comments at its top say how to install it. It sets
 `GST_SNAPCAST_DAEMON=%h/.local/bin/gst-snapcast-daemon`, because a user service's
-`PATH` doesn't have `~/.local/bin`, and without the daemon dms opens no sessions (it
-warns at the start: `gst-snapcast-daemon isn't on PATH`).
+`PATH` doesn't have `~/.local/bin`.
+
+**dms checks at startup** that sessions can open: `GST_SNAPCAST_DAEMON` must name an
+executable, or else `gst-snapcast-daemon` must be on `PATH` or a daemon must already
+listen on its socket (`$XDG_RUNTIME_DIR/gst-snapcast/daemon.sock`). If not, dms logs
+`snapcast sessions not possible` with the reason and exits with status 78
+(`EX_CONFIG`), as for a malformed session URI. The unit doesn't restart on it
+(`RestartPreventExitStatus=78`); `systemctl --user status dms-snapcast` shows it
+failed. Whether the daemon finds the helper `gst-snapcast-session` is the daemon's
+to check: it warns in its log at startup.
 
 **The daemon stops with dms.** The daemon dms starts runs in the dms service's
 cgroup, so stopping or restarting the service (also `Restart=always` after a crash)
@@ -144,7 +152,9 @@ Wants=gst-snapcast-daemon.service
 After=gst-snapcast-daemon.service
 ```
 
-dms then finds the running daemon on its socket and starts none.
+dms then finds the running daemon on its socket and starts none. Then dms needs no
+`GST_SNAPCAST_DAEMON`; without it, though, a daemon that has stopped isn't started
+again, and dms's startup check fails if the daemon isn't up yet.
 
 ## The helper: `gst-snapcast-session`
 
@@ -220,11 +230,12 @@ closed … status=…`.
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| dms exits at startup: `snapcast sessions not possible …` | The daemon can't be started (`GST_SNAPCAST_DAEMON` names no executable; or it isn't on `PATH` and no daemon runs), or `XDG_RUNTIME_DIR` isn't set, or a session URI is malformed | What the message names: set `GST_SNAPCAST_DAEMON` to the installed daemon, or start the daemon first |
 | The helper logs `error: … shared Snapcast server: cannot start …`, or dms `cannot start gst-snapcast-daemon` | The daemon wasn't found | Put `gst-snapcast-daemon` on `PATH` or set `GST_SNAPCAST_DAEMON` |
 | dms: `… cannot start gst-snapcast-session …; install it next to the daemon, or set GST_SNAPCAST_SESSION` | The daemon can't find the helper | `make install` (both into `~/.local/bin`), or set `GST_SNAPCAST_SESSION` where the daemon starts |
 | dms: `… expected Acquire … (a daemon without sessions: update gst-snapcast-daemon)` | An older daemon still runs | Stop it (`pkill -x gst-snapcast-da`, once nothing plays), `make install` |
 | `… socket path … is N bytes, but Unix sockets allow at most 107` | `XDG_RUNTIME_DIR` is too long | Use the normal `/run/user/<uid>` |
-| The renderer plays the plain file instead of a session | The renderer doesn't ask (gmrender without `--snapcast-sessions`, or without `snapsrc` installed), or the session didn't open (see dms's log) | Check gmrender's startup line `Asking servers for Snapcast sessions`, and dms's `snapcast session …` lines |
+| The renderer plays the plain file instead of a session | The renderer doesn't ask (gmrender without `--snapcast-sessions`; without `snapsrc`, gmrender exits at startup), or the session didn't open (see dms's log) | Check gmrender's startup line `Asking media servers for representations: Accept: audio/x-snapcast-tcp`, and dms's `snapcast session …` lines |
 
 ## Before a pull request upstream
 
@@ -258,7 +269,7 @@ Open:
 2. **Where users get the daemon:** dms needs `gst-snapcast-daemon` and
    `gst-snapcast-session` from gstreamer-snapcast-rs. Today only `make install` or
    its tarball (`make dist`); distribution packages would help. Without them, dms
-   works as before (it serves the media).
+   with `-snapcastStream` exits at startup; without the flag, it works as before.
 3. **The flag's final name** with the maintainer (`-snapcastStream` may stay).
 4. **Docs:** a section in upstream's `README.md` instead of this file, with the
    protocol in gstreamer-snapcast-rs (`docs/dlna/dlna-snapcast-protocol.md`).

@@ -26,8 +26,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -83,10 +81,12 @@ func New(templates []string) (*Representation, error) {
 	rep := &Representation{templates: templates}
 	if perItem {
 		port, control := ports(templates)
-		if os.Getenv("GST_SNAPCAST_DAEMON") == "" {
-			if _, err := exec.LookPath(daemonBinary); err != nil {
-				slog.Warn("gst-snapcast-daemon isn't on PATH: sessions open only while a daemon runs", "error", err)
-			}
+		dir, err := daemonDir()
+		if err != nil {
+			return nil, err
+		}
+		if err := checkDaemon(dir); err != nil {
+			return nil, err
 		}
 		slog.Info("snapcast sessions through the daemon", "port", port, "control", control)
 		rep.sessions = &daemon{Port: port, ControlPort: control}

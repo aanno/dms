@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,5 +83,44 @@ func TestDaemonNamesAMissingDaemon(t *testing.T) {
 	err := f.Open(context.Background(), "dms-1", "/music/a.flac", "")
 	if err == nil || !strings.Contains(err.Error(), "GST_SNAPCAST_DAEMON") {
 		t.Errorf("a hint at GST_SNAPCAST_DAEMON expected, got %v", err)
+	}
+}
+
+func TestCheckDaemon(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "gst-snapcast-daemon")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	notExecutable := filepath.Join(dir, "not-executable")
+	if err := os.WriteFile(notExecutable, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	noDaemon := t.TempDir()
+	listening := t.TempDir()
+	l, err := net.Listen("unix", filepath.Join(listening, "daemon.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+
+	for _, c := range []struct {
+		name, env, path, dir string
+		ok                   bool
+	}{
+		{"GST_SNAPCAST_DAEMON", binary, "", noDaemon, true},
+		{"GST_SNAPCAST_DAEMON missing", filepath.Join(dir, "missing"), "", listening, false},
+		{"GST_SNAPCAST_DAEMON not executable", notExecutable, "", listening, false},
+		{"on PATH", "", dir, noDaemon, true},
+		{"a running daemon", "", t.TempDir(), listening, true},
+		{"neither", "", t.TempDir(), noDaemon, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("GST_SNAPCAST_DAEMON", c.env)
+			t.Setenv("PATH", c.path)
+			if err := checkDaemon(c.dir); (err == nil) != c.ok {
+				t.Errorf("ok %v expected, got %v", c.ok, err)
+			}
+		})
 	}
 }

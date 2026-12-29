@@ -489,8 +489,10 @@ func representations(snapcastStreams []string) (reps []dms.Representation) {
 	}
 	rep, err := snapcast.New(snapcastStreams)
 	if err != nil {
-		slog.Error("-snapcastStream", "error", err)
-		os.Exit(2)
+		// 78 (EX_CONFIG of sysexits.h): a restart won't help, and a systemd unit
+		// can say so (RestartPreventExitStatus=78).
+		slog.Error("snapcast sessions not possible", "error", err)
+		os.Exit(78)
 	}
 	return append(reps, rep)
 }

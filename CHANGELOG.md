@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - `Representations` option on `dms.Server`: other forms of an item, such as a stream URL that an external tool opens for it, which a renderer asks for by naming their MIME type in the `Accept` header of its request for the item's resource URL. Other requests, including those that accept only by wildcard, get the media as before, now with `Vary: Accept`.
-- `-snapcastStream` option: audio items as Snapcast sessions, for synchronized multiroom playback (package `dlna/dms/snapcast`). A renderer that asks for `audio/x-snapcast-tcp` gets the session URI; with `{stream}` in the URI, each item gets a session of its own, opened by the Snapcast daemon from [gstreamer-snapcast-rs](https://github.com/aanno/gstreamer-snapcast-rs).
+- `-snapcastStream` option: audio items as Snapcast sessions, for synchronized multiroom playback (package `dlna/dms/snapcast`). A renderer that asks for `audio/x-snapcast-tcp` gets the session URI; with `{stream}` in the URI, each item gets a session of its own, opened by the Snapcast daemon from [gstreamer-snapcast-rs](https://github.com/aanno/gstreamer-snapcast-rs). If no session can open (the daemon can't be started and none runs, or a malformed URI), dms exits at startup with status 78.
 
 ---
 

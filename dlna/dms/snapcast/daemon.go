@@ -157,6 +157,33 @@ func connectOrSpawn(ctx context.Context, dir string) (net.Conn, error) {
 	}
 }
 
+// checkDaemon tells at startup whether sessions can open, rather than each
+// session failing later: dms can start the daemon (GST_SNAPCAST_DAEMON, or
+// gst-snapcast-daemon on PATH), or a daemon already listens in dir (e.g. one
+// started as gst-snapcast-daemon.service).
+func checkDaemon(dir string) error {
+	if binary := os.Getenv("GST_SNAPCAST_DAEMON"); binary != "" {
+		if _, err := exec.LookPath(binary); err != nil {
+			return fmt.Errorf("GST_SNAPCAST_DAEMON: %w", err)
+		}
+		return nil
+	}
+	if _, err := exec.LookPath(daemonBinary); err == nil {
+		return nil
+	}
+	socket := filepath.Join(dir, "daemon.sock")
+	// The daemon closes a connection without Hello silently.
+	conn, err := net.DialTimeout("unix", socket, time.Second)
+	if err != nil {
+		return fmt.Errorf("%s isn't on PATH, and no daemon listens on %s (%w); "+
+			"install it, set GST_SNAPCAST_DAEMON, or start the daemon before dms",
+			daemonBinary, socket, err)
+	}
+	conn.Close()
+	slog.Info("gst-snapcast-daemon isn't on PATH: sessions open only while the running daemon runs", "socket", socket)
+	return nil
+}
+
 // spawnDaemon starts the daemon, detached from dms's process group (a Ctrl-C for
 // dms must not stop it: the sessions outlive dms).
 func spawnDaemon(dir string) error {
