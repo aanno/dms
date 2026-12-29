@@ -184,19 +184,16 @@ func (me *contentDirectoryService) cdsObjectToUpnpavObject(
 		return me.cdsObjectDynamicStreamToUpnpavObject(cdsObject, fileInfo, host, userAgent)
 	}
 
+	if fileInfo.IsDir() {
+		if childCount := me.objectChildCount(cdsObject); childCount != 0 {
+			ret = folderObject(cdsObject, fileInfo, childCount)
+		}
+		return
+	}
 	obj := upnpav.Object{
 		ID:         cdsObject.ID(),
 		Restricted: 1,
 		ParentID:   cdsObject.ParentID(),
-	}
-	if fileInfo.IsDir() {
-		obj.Class = "object.container.storageFolder"
-		obj.Title = fileInfo.Name()
-		childCount := me.objectChildCount(cdsObject)
-		if childCount != 0 {
-			ret = upnpav.Container{Object: obj, ChildCount: childCount}
-		}
-		return
 	}
 	if !fileInfo.Mode().IsRegular() {
 		me.Logger.Info("ignored: non-regular file", "path", cdsObject.FilePath())
@@ -325,22 +322,85 @@ func (me *contentDirectoryService) cdsObjectToUpnpavObject(
 	return
 }
 
+// folderObject is the UPnP object of a folder with childCount entries of interest.
+func folderObject(cdsObject object, fileInfo fs.FileInfo, childCount int) upnpav.Container {
+	return upnpav.Container{
+		Object: upnpav.Object{
+			ID:         cdsObject.ID(),
+			Restricted: 1,
+			ParentID:   cdsObject.ParentID(),
+			Class:      "object.container.storageFolder",
+			Title:      fileInfo.Name(),
+		},
+		ChildCount: childCount,
+	}
+}
+
+// containerListing is what readContainer needs from the file system: the
+// folder's files, and its subfolders that have entries of interest, with their
+// child counts. Cached (browseCache); the files are judged when their objects
+// are made, which also depends on the request.
+func (me *contentDirectoryService) containerListing(o object) ([]browseListingEntry, error) {
+	value, err := me.browseCache.get(browseCacheKey{browseCacheListing, o.Path}, func() (any, error) {
+		fileInfos, err := o.readDir(me.FS)
+		if err != nil {
+			return nil, err
+		}
+		entries := make([]browseListingEntry, 0, len(fileInfos))
+		for _, fi := range fileInfos {
+			if !fi.IsDir() {
+				entries = append(entries, browseListingEntry{info: fi})
+				continue
+			}
+			child := object{path.Join(o.Path, fi.Name()), me.RootObjectPath}
+			ignored, err := me.IgnorePath(child.FilePath())
+			if err != nil {
+				me.Logger.Info("error with object", "path", child.FilePath(), "error", err)
+				continue
+			}
+			if ignored {
+				continue
+			}
+			if childCount := me.objectChildCount(child); childCount != 0 {
+				entries = append(entries, browseListingEntry{info: fi, childCount: childCount})
+			}
+		}
+		return entries, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return value.([]browseListingEntry), nil
+}
+
 // Returns all the upnpav objects in a directory.
 func (me *contentDirectoryService) readContainer(
 	o object,
 	host, userAgent string,
 ) (ret []interface{}, err error) {
-	sfis := sortableFileInfoSlice{
-		// TODO(anacrolix): Dig up why this special cast was added.
-		FoldersLast: strings.Contains(userAgent, `AwoX/1.1`),
-	}
-	sfis.fileInfoSlice, err = o.readDir(me.FS)
+	entries, err := me.containerListing(o)
 	if err != nil {
 		return
+	}
+	sfis := sortableFileInfoSlice{
+		// TODO(anacrolix): Dig up why this special cast was added.
+		FoldersLast:   strings.Contains(userAgent, `AwoX/1.1`),
+		fileInfoSlice: make([]fs.FileInfo, 0, len(entries)),
+	}
+	childCounts := make(map[string]int)
+	for _, entry := range entries {
+		sfis.fileInfoSlice = append(sfis.fileInfoSlice, entry.info)
+		if entry.info.IsDir() {
+			childCounts[entry.info.Name()] = entry.childCount
+		}
 	}
 	sort.Sort(sfis)
 	for _, fi := range sfis.fileInfoSlice {
 		child := object{path.Join(o.Path, fi.Name()), me.RootObjectPath}
+		if fi.IsDir() {
+			ret = append(ret, folderObject(child, fi, childCounts[fi.Name()]))
+			continue
+		}
 		obj, err := me.cdsObjectToUpnpavObject(child, fi, host, userAgent)
 		if err != nil {
 			me.Logger.Info("error with object", "path", child.FilePath(), "error", err)
@@ -526,8 +586,10 @@ func (me *contentDirectoryService) isOfInterestBelow(
 	}
 
 	if fileInfo.IsDir() {
-		hasChildren, err := me.objectHasChildrenBelow(cdsObject, fileInfo, ancestors)
-		return hasChildren, err
+		if len(ancestors) == 0 {
+			return me.objectHasChildren(cdsObject, fileInfo)
+		}
+		return me.objectHasChildrenBelow(cdsObject, fileInfo, ancestors)
 	}
 	if !fileInfo.Mode().IsRegular() {
 		me.Logger.Info("ignored: non-regular file", "path", cdsObject.FilePath())
@@ -559,7 +621,14 @@ func (me *contentDirectoryService) isMediaFile(entryFilePath string) (bool, erro
 }
 
 // Returns the number of children this object has, such as for a container.
-func (cds *contentDirectoryService) objectChildCount(me object) (count int) {
+func (cds *contentDirectoryService) objectChildCount(me object) int {
+	value, _ := cds.browseCache.get(browseCacheKey{browseCacheChildCount, me.Path}, func() (any, error) {
+		return cds.countChildren(me), nil
+	})
+	return value.(int)
+}
+
+func (cds *contentDirectoryService) countChildren(me object) (count int) {
 	fileInfoSlice, err := me.readDir(cds.FS)
 	if err != nil {
 		return
@@ -585,7 +654,15 @@ func (me *contentDirectoryService) objectHasChildren(
 	cdsObject object,
 	fileInfo fs.FileInfo,
 ) (ret bool, err error) {
-	return me.objectHasChildrenBelow(cdsObject, fileInfo, nil)
+	// Only a search from the top is cached: below, the result depends on the
+	// ancestors (a loop back to one of them finds nothing).
+	value, err := me.browseCache.get(browseCacheKey{browseCacheHasChildren, cdsObject.Path}, func() (any, error) {
+		return me.objectHasChildrenBelow(cdsObject, fileInfo, nil)
+	})
+	if err != nil {
+		return false, err
+	}
+	return value.(bool), nil
 }
 
 // objectHasChildrenBelow is objectHasChildren for a directory found while

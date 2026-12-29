@@ -270,6 +270,12 @@ type Server struct {
 	ForceTranscodeTo string
 	// Disable media probing with ffprobe
 	NoProbe bool
+	// How long what browsing a folder found in the file system is kept: its
+	// entries, its child count, whether it has anything playable. Pages of a
+	// folder and folders visited again then need no file system calls, and
+	// changes show after this time. 0: nothing is kept.
+	BrowseCacheTTL time.Duration
+	browseCache    *browseCache
 	Icons   []Icon
 	// Stall event subscription requests until they drop. A workaround for
 	// some bad clients.
@@ -999,6 +1005,9 @@ func (srv *Server) Init() (err error) {
 	}
 	srv.rootPath = srv.RootObjectPath
 	srv.RootObjectPath = "./"
+	if srv.BrowseCacheTTL > 0 {
+		srv.browseCache = newBrowseCache(srv.BrowseCacheTTL)
+	}
 	srv.eventingLogger = srv.Logger.With(slog.String("subsystem", "eventing"))
 	srv.eventingLogger.Debug("eventing logger initialized")
 	if err = srv.initServices(); err != nil {

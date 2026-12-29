@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `-browseCacheTTL` (default 5 minutes, `0` disables): browsing keeps what it found in a folder's file system for that long, its entries, child counts and whether it has anything playable. A control point that pages through a folder, or comes back to it, then waits only for the first request; changes in the folders show after that time. A request for a folder that is still being read waits for that read instead of starting another one, so a control point that gave up and asks again gets the result as soon as it is there.
+
 ### Changed
 - Browsing a folder of folders makes far fewer file system calls, which counts on network mounts: the search for a playable item in each subfolder no longer stats every regular file, as the directory listing has its type. A root of 800 artist folders (1,200 albums, 12,000 tracks) took about 20,400 calls per Browse request, now 7,200.
 
